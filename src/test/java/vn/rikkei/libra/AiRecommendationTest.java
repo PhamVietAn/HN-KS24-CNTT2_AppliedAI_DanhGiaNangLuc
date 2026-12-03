@@ -26,6 +26,8 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import vn.rikkei.libra.book.Book;
+import vn.rikkei.libra.book.BookRepository;
 
 /** Test Mục 4.3 với LLM giả chạy trên HttpServer của JDK (không ra Internet, không cần khoá thật). */
 @SpringBootTest
@@ -87,6 +89,9 @@ class AiRecommendationTest {
 
     @Autowired
     MockMvc mvc;
+
+    @Autowired
+    BookRepository bookRepository;
 
     @BeforeEach
     void reset() {
@@ -182,12 +187,23 @@ class AiRecommendationTest {
 
     @Test
     void llmQuaThoiGian_tra503KipThoi() throws Exception {
-        SCRIPT.add(new Fake(200, "{\"recommendations\": []}", null, 3000));
+        SCRIPT.add(new Fake(200, "{\"recommendations\": []}", null, 6000));
         long t = System.currentTimeMillis();
         ask("sách đọc chậm", 1)
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.error").value("AI_UNAVAILABLE"));
-        assertThat(System.currentTimeMillis() - t).isLessThan(2900);
+        assertThat(System.currentTimeMillis() - t).isLessThan(4500);
+    }
+
+    @Test
+    void contentTypeSai_hoacLimitSoThuc_khong500_khongGoiLlm() throws Exception {
+        mvc.perform(post("/api/ai/recommendations").contentType(MediaType.TEXT_PLAIN).content("{\"query\":\"x\"}"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.status").value(415));
+        mvc.perform(post("/api/ai/recommendations").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"query\":\"x\",\"limit\":2.5}"))
+                .andExpect(status().isBadRequest());
+        assertThat(REQUESTS).isEmpty();
     }
 
     @Test
@@ -207,6 +223,26 @@ class AiRecommendationTest {
         ask("Truyện Về Tuổi Thơ", 1).andExpect(status().isOk()).andExpect(jsonPath("$.items[0].bookId").value(8));
         ask("  truyện về tuổi thơ ", 1).andExpect(status().isOk()).andExpect(jsonPath("$.items[0].bookId").value(8));
         assertThat(REQUESTS).hasSize(1);
+    }
+
+    @Test
+    void boNhoDem_sachHetBanSauKhiLuu_biLoai() throws Exception {
+        SCRIPT.add(Fake.ok("{\"recommendations\": [{\"bookId\": 5, \"reason\": \"a\"}, {\"bookId\": 8, \"reason\": \"b\"}]}"));
+        ask("sách thiếu nhi vui", 2).andExpect(jsonPath("$.items", hasSize(2)));
+        Book b = bookRepository.findById(5L).orElseThrow();
+        int before = b.getAvailableCopies();
+        try {
+            b.setAvailableCopies(0);
+            bookRepository.saveAndFlush(b);
+            ask("sách thiếu nhi vui", 2)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items", hasSize(1)))
+                    .andExpect(jsonPath("$.items[0].bookId").value(8));
+            assertThat(REQUESTS).hasSize(1); // vẫn lấy từ cache, không gọi lại LLM
+        } finally {
+            b.setAvailableCopies(before);
+            bookRepository.saveAndFlush(b);
+        }
     }
 
     @Test

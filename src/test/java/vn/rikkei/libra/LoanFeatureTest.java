@@ -46,6 +46,12 @@ class LoanFeatureTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content", hasSize(2)))
                 .andExpect(jsonPath("$.content[0].author").value("Stephen Hawking"));
+        // Ký tự đại diện của LIKE được hiểu theo nghĩa đen: không sách nào chứa "%" hay "_"
+        mvc.perform(get("/api/books").param("keyword", "%"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content", hasSize(0)));
+        mvc.perform(get("/api/books").param("keyword", "_"))
+                .andExpect(jsonPath("$.content", hasSize(0)));
     }
 
     @Test

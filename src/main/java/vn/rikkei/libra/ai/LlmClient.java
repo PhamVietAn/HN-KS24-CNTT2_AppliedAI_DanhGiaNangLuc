@@ -12,6 +12,10 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -104,10 +108,24 @@ public class LlmClient {
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(om.writeValueAsString(body), StandardCharsets.UTF_8))
                     .build();
-            return http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            // Giới hạn cứng cho cả lần gọi (kể cả đọc body chậm), không để request treo.
+            CompletableFuture<HttpResponse<String>> f =
+                    http.sendAsync(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            try {
+                return f.get(timeoutSeconds, TimeUnit.SECONDS);
+            } catch (TimeoutException e) {
+                f.cancel(true);
+                log.warn("Gọi LLM quá {} giây", timeoutSeconds);
+                throw unavailable();
+            } catch (ExecutionException e) {
+                log.warn("Không gọi được LLM: {}", e.getCause() == null ? "?" : e.getCause().getClass().getSimpleName());
+                throw unavailable();
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw unavailable();
+        } catch (BusinessException e) {
+            throw e;
         } catch (IOException | RuntimeException e) {
             // Gồm HttpTimeoutException, ConnectException, URL cấu hình sai... Chỉ log loại lỗi, không log khoá.
             log.warn("Không gọi được LLM: {}", e.getClass().getSimpleName());

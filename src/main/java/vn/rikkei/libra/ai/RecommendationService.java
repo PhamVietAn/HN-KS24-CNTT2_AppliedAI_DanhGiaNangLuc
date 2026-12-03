@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -71,7 +72,7 @@ public class RecommendationService {
         Instant now = Instant.now();
         CacheEntry hit = cache.get(cacheKey);
         if (hit != null && hit.expiresAt().isAfter(now)) {
-            return hit.value();
+            return stillAvailable(hit.value());
         }
         cache.values().removeIf(e -> !e.expiresAt().isAfter(now));
 
@@ -97,6 +98,19 @@ public class RecommendationService {
         RecommendationResponse result = new RecommendationResponse(query, validate(raw, available, limit), llm.model());
         cache.put(cacheKey, new CacheEntry(result, Instant.now().plus(CACHE_TTL)));
         return result;
+    }
+
+    /** Kết quả trong cache: bỏ những sách đã hết bản kể từ lúc lưu (không gọi lại LLM). */
+    private RecommendationResponse stillAvailable(RecommendationResponse cached) {
+        Set<Long> availableIds = new HashSet<>();
+        for (Book b : bookRepository.findAllById(cached.items().stream().map(RecommendationResponse.Item::bookId).toList())) {
+            if (b.getAvailableCopies() != null && b.getAvailableCopies() > 0) {
+                availableIds.add(b.getId());
+            }
+        }
+        List<RecommendationResponse.Item> items = cached.items().stream()
+                .filter(i -> availableIds.contains(i.bookId())).toList();
+        return new RecommendationResponse(cached.query(), items, cached.model());
     }
 
     static String catalog(Iterable<Book> books) {

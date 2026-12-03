@@ -8,6 +8,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -70,8 +72,20 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.CONFLICT, "CONFLICT", "Dữ liệu vi phạm ràng buộc", req, List.of());
     }
 
+    /** Content-Type sai hoặc thiếu (vd. gửi text/plain): lỗi đầu vào, không được thành 500. */
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiError> handleMediaType(HttpMediaTypeNotSupportedException ex, HttpServletRequest req) {
+        return build(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE",
+                "Content-Type phải là application/json", req, List.of());
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> handleOther(Exception ex, HttpServletRequest req) {
+        // Các lỗi 4xx khác của Spring MVC (ErrorResponse) giữ đúng mã HTTP, không biến thành 500.
+        if (ex instanceof ErrorResponse er && er.getStatusCode().is4xxClientError()) {
+            HttpStatus s = HttpStatus.valueOf(er.getStatusCode().value());
+            return build(s, s.name(), s.getReasonPhrase(), req, List.of());
+        }
         log.error("Lỗi chưa xử lý tại {}", req.getRequestURI(), ex);
         return build(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Lỗi hệ thống", req, List.of());
     }

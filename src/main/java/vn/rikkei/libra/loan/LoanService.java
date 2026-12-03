@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +20,11 @@ public class LoanService {
 
     /** Mỗi lượt mượn được giữ sách 14 ngày. */
     public static final int LOAN_DAYS = 14;
+    /** Mỗi lần gia hạn thêm 7 ngày, tối đa 2 lần. */
+    public static final int RENEW_DAYS = 7;
+    public static final int MAX_RENEW = 2;
+    /** Phí trễ hạn mỗi ngày (đồng). */
+    public static final long LATE_FEE_PER_DAY = 5_000L;
 
     private final LoanRepository loanRepository;
     private final BookRepository bookRepository;
@@ -58,10 +64,6 @@ public class LoanService {
 
     // ---- Mục 4.2.1: gia hạn ----
 
-    public static final int RENEW_DAYS = 7;
-    public static final int MAX_RENEW = 2;
-    public static final long LATE_FEE_PER_DAY = 5_000L;
-
     public LoanResponse renew(Long loanId) {
         Loan loan = loanRepository.findById(loanId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy lượt mượn id=" + loanId));
@@ -88,7 +90,7 @@ public class LoanService {
         LoanStatus filter = null;
         if (statusParam != null && !statusParam.isBlank()) {
             try {
-                filter = LoanStatus.valueOf(statusParam.trim().toUpperCase());
+                filter = LoanStatus.valueOf(statusParam.trim().toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException e) {
                 throw new BadRequestException("status phải là ACTIVE, OVERDUE hoặc RETURNED");
             }
